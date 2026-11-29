@@ -19,6 +19,7 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
+import { SILENT_WAV } from '../../../core/audio';
 import { ConfirmDialog, ConfirmDialogData } from '../../../core/components/confirm-dialog/confirm-dialog';
 import { apiErrorMessage } from '../../../core/models/api-error.model';
 import { ChatLine, ConversationSummary } from '../../../core/models/assistant-message.model';
@@ -37,8 +38,6 @@ interface ChoiceSlot {
 
 const TITLE_LENGTH = 60;
 const AUTO_VOICE_KEY = 'fisiovital.assistant.autoVoice';
-/** 50 ms of silence (8 kHz, 8-bit mono WAV) used to unlock audio playback during a click. */
-const SILENT_WAV = silentWav();
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -628,30 +627,6 @@ function groupOf(value: string, now = new Date()): HistoryGroup {
 export function slotOf(choice: string): ChoiceSlot | null {
   const match = /^(.+?)\s*[·–-]\s*(\d{1,2}:\d{2})(\s*[ap]\.?\s?m\.?)?$/i.exec(choice.trim());
   return match ? { value: choice, day: match[1].trim(), time: match[2] + (match[3] ?? '') } : null;
-}
-
-function silentWav(): string {
-  const samples = 400;
-  const bytes = new Uint8Array(44 + samples);
-  const view = new DataView(bytes.buffer);
-  const text = (offset: number, value: string) =>
-    [...value].forEach((char, i) => view.setUint8(offset + i, char.charCodeAt(0)));
-  text(0, 'RIFF');
-  view.setUint32(4, 36 + samples, true);
-  text(8, 'WAVEfmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, 1, true);
-  view.setUint32(24, 8000, true);
-  view.setUint32(28, 8000, true);
-  view.setUint16(32, 1, true);
-  view.setUint16(34, 8, true);
-  text(36, 'data');
-  view.setUint32(40, samples, true);
-  bytes.fill(128, 44);
-  let binary = '';
-  bytes.forEach((b) => (binary += String.fromCharCode(b)));
-  return `data:audio/wav;base64,${btoa(binary)}`;
 }
 
 function readAutoVoice(): boolean {
