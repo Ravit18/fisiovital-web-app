@@ -117,6 +117,23 @@ describe('PhysiotherapistProfile (US05, US09, US10)', () => {
       });
   }
 
+  it('shows the other physiotherapist when only the id of the route changes', async () => {
+    const fixture = await open();
+    const oldPlans = http.expectOne(`${api}/treatment-plans/me`);
+
+    fixture.componentRef.setInput('id', '6');
+    fixture.detectChanges();
+    expect(oldPlans.cancelled).toBe(true);
+    http.expectOne(`${api}/physiotherapists/6`).flush({ ...physio, id: 6, fullName: 'Jorge Paredes' });
+    http.expectOne(`${api}/treatment-plans/me`).flush([]);
+    fixture.detectChanges();
+    http.match((req) => req.url === `${api}/physiotherapists/6/slots`);
+
+    const text = (fixture.nativeElement as HTMLElement).textContent;
+    expect(text).toContain('Jorge Paredes');
+    expect(text).not.toContain('Mariana Rojas');
+  });
+
   it('shows slots after plan details are reviewed and creates the plan only when booking is confirmed', async () => {
     const fixture = await open();
     http.expectOne(`${api}/treatment-plans/me`).flush([]);
