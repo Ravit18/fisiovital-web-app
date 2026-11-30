@@ -577,8 +577,9 @@
   "voice": {
     "title": "Asistente por voz",
     "start": "Hablar con el asistente",
-    "stop": "Terminar y enviar",
-    "silence": "Silenciar",
+    "end": "Terminar conversación",
+    "send": "Pausar y responder",
+    "interrupt": "Interrumpir y hablar",
     "close": "Cerrar",
     "listening": "Te escucho…",
     "thinking": "Pensando…",

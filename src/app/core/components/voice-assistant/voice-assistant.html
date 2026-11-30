@@ -44,7 +44,7 @@
       <div class="voice-panel__text" aria-live="polite">
         @if (transcript()) {
           <p class="voice-panel__you">{{ transcript() }}</p>
-        } @else if (state() === 'listening') {
+        } @else if (state() === 'listening' && !reply()) {
           <p class="voice-panel__hint">{{ 'voice.hint' | translate }}</p>
         }
         @if (reply()) {
@@ -54,6 +54,22 @@
           <p class="voice-panel__error" role="alert">{{ error() }}</p>
         }
       </div>
+
+      @if (state() === 'listening') {
+        <div class="voice-panel__actions">
+          <button type="button" class="voice-action" [disabled]="!canSend()" (click)="sendNow()">
+            <mat-icon aria-hidden="true">pause</mat-icon>
+            {{ 'voice.send' | translate }}
+          </button>
+        </div>
+      } @else if (state() === 'speaking') {
+        <div class="voice-panel__actions">
+          <button type="button" class="voice-action" (click)="interrupt()">
+            <mat-icon aria-hidden="true">mic</mat-icon>
+            {{ 'voice.interrupt' | translate }}
+          </button>
+        </div>
+      }
 
       @if (choices().length > 0 && state() !== 'thinking') {
         <div class="voice-panel__choices" role="group" [attr.aria-label]="'assistant.choicesLabel' | translate">
@@ -73,15 +89,13 @@
     (click)="toggle()"
     aria-controls="voice-panel"
     [attr.aria-expanded]="open()"
-    [attr.aria-label]="
-      (state() === 'listening' ? 'voice.stop' : state() === 'speaking' ? 'voice.silence' : 'voice.start') | translate
-    "
+    [attr.aria-label]="(state() === 'idle' || state() === 'done' ? 'voice.start' : 'voice.end') | translate"
     [matTooltip]="'voice.start' | translate"
     [matTooltipDisabled]="state() !== 'idle'"
     matTooltipPosition="left"
   >
     <mat-icon aria-hidden="true">
-      {{ state() === 'listening' ? 'stop' : state() === 'speaking' ? 'volume_off' : state() === 'thinking' ? 'more_horiz' : 'mic' }}
+      {{ state() === 'idle' || state() === 'done' ? 'mic' : 'stop' }}
     </mat-icon>
   </button>
 }

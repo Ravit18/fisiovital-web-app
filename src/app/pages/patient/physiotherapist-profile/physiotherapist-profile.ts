@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
-import { Component, OnInit, computed, inject, input, signal, viewChild } from '@angular/core';
+import { Component, computed, effect, inject, input, signal, untracked, viewChild } from '@angular/core';
 import { NonNullableFormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
@@ -10,7 +10,7 @@ import { MatInputModule } from '@angular/material/input';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
 import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { EMPTY, concatMap, expand, filter, from, map, of, reduce, switchMap, tap, toArray } from 'rxjs';
+import { concatMap, EMPTY, expand, filter, from, map, of, reduce, Subscription, switchMap, tap, toArray } from 'rxjs';
 import { startOfToday, weekWindowIndex } from '../../../core/dates';
 import { AuthService } from '../../../core/services/auth.service';
 import { AppointmentsService } from '../../../core/services/appointments.service';
@@ -52,7 +52,7 @@ import {
   templateUrl: './physiotherapist-profile.html',
   styleUrl: './physiotherapist-profile.scss',
 })
-export class PhysiotherapistProfile implements OnInit {
+export class PhysiotherapistProfile {
   private readonly physiotherapistsApi = inject(PhysiotherapistsService);
   private readonly plansApi = inject(TreatmentPlansService);
   private readonly appointmentsApi = inject(AppointmentsService);
@@ -122,13 +122,37 @@ export class PhysiotherapistProfile implements OnInit {
     frequencyPerWeek: [2, [Validators.required, Validators.min(1), Validators.max(7)]],
   });
 
-  ngOnInit(): void {
-    this.physiotherapistsApi.getById(this.physioId()).subscribe({
+  private planRequest?: Subscription;
+
+  constructor() {
+    // The page stays open when only :id changes (the voice assistant goes from one physiotherapist to another).
+    effect((onCleanup) => {
+      const id = this.physioId();
+      const request = untracked(() => this.open(id));
+      onCleanup(() => {
+        request.unsubscribe();
+        this.planRequest?.unsubscribe();
+      });
+    });
+  }
+
+  private open(id: number): Subscription {
+    this.physio.set(null);
+    this.loadError.set(null);
+    this.plan.set(null);
+    this.planReady.set(false);
+    this.planEditing.set(false);
+    this.selectedSlots.set([]);
+    this.bookingOutcome.set(null);
+    this.planForm.reset();
+    this.planFormRevision.update((revision) => revision + 1);
+    const request = this.physiotherapistsApi.getById(id).subscribe({
       next: (physio) => this.physio.set(physio),
       error: (error: HttpErrorResponse) =>
         this.loadError.set(apiErrorMessage(error) ?? this.translate.instant('errors.load')),
     });
     this.loadPlan();
+    return request;
   }
 
   protected continueToSlots(): void {
@@ -313,7 +337,8 @@ export class PhysiotherapistProfile implements OnInit {
     this.planLoading.set(true);
     this.weeklyBookingsError.set(false);
     this.bookedSessionStartTimes.set([]);
-    this.plansApi
+    this.planRequest?.unsubscribe();
+    this.planRequest = this.plansApi
       .getMine()
       .pipe(
         switchMap((plans) => {

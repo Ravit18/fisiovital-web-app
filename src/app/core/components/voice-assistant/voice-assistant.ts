@@ -5,7 +5,8 @@ import { MatIconModule } from '@angular/material/icon';
 import { MatTooltipModule } from '@angular/material/tooltip';
 import { NavigationEnd, Router } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
-import { filter } from 'rxjs';
+import { Subscription, filter, timeout } from 'rxjs';
+import { SILENT_WAV } from '../../audio';
 import { apiErrorMessage } from '../../models/api-error.model';
 import { AgentAction } from '../../models/assistant-message.model';
 import { AssistantService } from '../../services/assistant.service';
@@ -28,12 +29,33 @@ interface Recognition {
 }
 
 const CONVERSATION_KEY = 'fisiovital.voice.conversationId';
+/** Time to start talking in each turn; after it the conversation pauses, so the microphone is never left open. */
+export const START_TIMEOUT_MS = 60_000;
+/** Pause that ends the turn once something was said. */
+export const PAUSE_MS = 3_000;
+/** Longest turn since you start talking: keeps the recording under the backend's 1 MB and the message around its 1000 characters. */
+export const MAX_TURN_MS = 60_000;
+const MAX_MESSAGE_LENGTH = 1000;
+const RECORDER_BITS_PER_SECOND = 32_000;
+/** The browser should close its session right after stop(); if it doesn't, the text on screen is sent. */
+export const STOP_TIMEOUT_MS = 1_500;
+/** Longest wait for Gemini's voice before using the browser's one. */
+export const SPEECH_TIMEOUT_MS = 20_000;
+/** Turns in a row with only noise before the conversation pauses. */
+const MAX_NOISE_TURNS = 3;
+/** Male voices of Windows, Edge, Chrome, Android and Apple: the browser doesn't tell the gender of a voice. */
+const MALE_VOICE =
+  /(^|[^a-záéíóúñ])(male|pablo|ra[uú]l|[aá]lvaro|alex|jorge|diego|juan|carlos|andr[eé]s|tom[aá]s|gonzalo|lorenzo|david|mark|guy|daniel|christopher|eric|roger|steffan)([^a-záéíóúñ]|$)/i;
+/** Microphone level that counts as voice. */
+const VOICE_RMS = 0.02;
+/** A browser session that ends this fast without any text did not really listen. */
+const FAILED_SESSION_MS = 1_000;
 const BAR_WEIGHTS = [0.55, 0.85, 1, 0.8, 0.5];
 
 /**
- * Floating voice assistant (US17-US20 by voice). Listens, shows what you say as you speak, sends it to the agent
- * with the open screen, opens the screen the agent asks for (physiotherapists, a profile on a given day…) and reads
- * the answer aloud with the browser's voice, which is free and unlimited.
+ * Floating voice assistant (US17-US20 by voice): a hands-free conversation. It listens, sends what you said to the
+ * agent with the open screen, opens the screen the agent asks for, answers with the same Gemini voice as the chat
+ * (the browser's voice if Gemini is not available) and listens again until you end the conversation.
  */
 @Component({
   selector: 'app-voice-assistant',
@@ -58,21 +80,40 @@ export class VoiceAssistant implements OnDestroy {
   /** Microphone level 0..1, smoothed: drives the orb and the bars. */
   protected readonly level = signal(0);
   protected readonly bars = computed(() => BAR_WEIGHTS.map((weight) => 0.18 + Math.min(1, this.level() * 1.8) * weight));
+  /** Recording for the backend: there is no live text. */
+  protected readonly recording = signal(false);
+  protected readonly canSend = computed(() => this.recording() || this.transcript() !== '');
   /** The full chat page has its own microphone: the floating button stays out of its way. */
   protected readonly hidden = signal(false);
 
   private recognition?: Recognition;
   private recorder?: MediaRecorder;
-  private chunks: Blob[] = [];
   private stream?: MediaStream;
   private audioContext?: AudioContext;
   private frame = 0;
-  private heardSpeech = false;
-  private silenceSince = 0;
-  private sendOnEnd = true;
+  private sendOnEnd = false;
+  /** Changes on every new turn and on close: late callbacks of an older turn are ignored. */
+  private turn = 0;
+  /** Text of the browser sessions of this turn that already ended. */
+  private heardText = '';
+  private pauseTimer?: ReturnType<typeof setTimeout>;
+  private maxTimer?: ReturnType<typeof setTimeout>;
+  private stopTimer?: ReturnType<typeof setTimeout>;
+  /** Something was heard in this turn, even if it was only noise. */
+  private heardSound = false;
+  private noiseTurns = 0;
+  private player?: HTMLAudioElement;
+  private audioUrl?: string;
+  private speechRequest?: Subscription;
+  /** Kept here because Chrome may drop an utterance without references and never fire its onend. */
+  private utterance?: SpeechSynthesisUtterance;
 
   constructor() {
-    const update = () => this.hidden.set(/\/assistant(\/|$)/.test(this.router.url.split(/[?#]/)[0]));
+    const update = () => {
+      this.hidden.set(/\/assistant(\/|$)/.test(this.router.url.split(/[?#]/)[0]));
+      // Without its button nobody could stop the microphone.
+      if (this.hidden() && this.state() === 'listening') this.close();
+    };
     update();
     this.router.events
       .pipe(
@@ -83,37 +124,45 @@ export class VoiceAssistant implements OnDestroy {
   }
 
   ngOnDestroy(): void {
-    this.stopListening(false);
+    this.cancelListening();
     this.cancelSpeech();
   }
 
   // ---------- Main button ----------
 
+  /** Starts (or resumes) the conversation, or ends it. */
   protected toggle(): void {
-    switch (this.state()) {
-      case 'listening':
-        this.stopListening(true);
-        break;
-      case 'speaking':
-        this.cancelSpeech();
-        this.state.set('done');
-        break;
-      case 'thinking':
-        break;
-      default:
-        this.listen();
+    if (this.state() === 'idle' || this.state() === 'done') {
+      this.noiseTurns = 0;
+      this.listen();
+      this.unlockAudio();
+    } else {
+      this.close();
     }
+  }
+
+  /** Mini button while listening: stops the microphone and works with what was said so far. */
+  protected sendNow(): void {
+    if (this.state() === 'listening' && this.canSend()) this.stopListening();
+  }
+
+  /** Mini button while answering: stops the voice and listens. */
+  protected interrupt(): void {
+    if (this.state() === 'speaking') this.listen();
   }
 
   protected close(): void {
     if (this.state() === 'idle') return;
-    this.stopListening(false);
+    this.cancelListening();
     this.cancelSpeech();
     this.state.set('idle');
   }
 
   protected choose(choice: string): void {
+    this.cancelListening();
     this.cancelSpeech();
+    this.unlockAudio();
+    this.error.set('');
     this.transcript.set(choice);
     this.ask(choice);
   }
@@ -121,112 +170,202 @@ export class VoiceAssistant implements OnDestroy {
   // ---------- Listening ----------
 
   private async listen(): Promise<void> {
+    this.cancelListening();
     this.cancelSpeech();
+    const turn = this.turn;
     this.error.set('');
     this.transcript.set('');
-    this.reply.set('');
-    this.choices.set([]);
-    this.heardSpeech = false;
-    this.sendOnEnd = true;
+    // The last answer and its options stay on screen: you may be replying to them.
+    this.heardText = '';
+    this.heardSound = false;
+    this.sendOnEnd = false;
     this.state.set('listening');
 
+    let stream: MediaStream;
     try {
-      this.stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
-      this.fail(this.translate.instant('assistant.voicePermissionDenied'));
+      if (turn === this.turn) this.fail(this.translate.instant('assistant.voicePermissionDenied'));
       return;
     }
-    if (this.state() !== 'listening') {
-      this.releaseMicrophone();
+    if (turn !== this.turn) {
+      stream.getTracks().forEach((track) => track.stop());
       return;
     }
-    this.startMeter(this.stream);
+    this.stream = stream;
+    this.startMeter(stream);
+    this.waitForPause(START_TIMEOUT_MS);
 
     const Ctor = (window as unknown as { SpeechRecognition?: new () => Recognition; webkitSpeechRecognition?: new () => Recognition })
       .SpeechRecognition ?? (window as unknown as { webkitSpeechRecognition?: new () => Recognition }).webkitSpeechRecognition;
     if (Ctor) {
-      this.listenWithBrowser(new Ctor());
+      this.listenWithBrowser(Ctor, stream);
     } else {
-      this.listenWithRecorder(this.stream);
+      this.listenWithRecorder(stream);
     }
   }
 
-  /** Chrome/Edge: live transcript while you speak; it stops by itself after a pause. */
-  private listenWithBrowser(recognition: Recognition): void {
+  /**
+   * Chrome/Edge: live transcript while you speak. The browser may end its session at any time (a short pause, its own
+   * limit…), which is not the end of the turn: it starts again until you press the button or pause for PAUSE_MS.
+   */
+  private listenWithBrowser(Ctor: new () => Recognition, stream: MediaStream): void {
+    const recognition = new Ctor();
     this.recognition = recognition;
     recognition.lang = this.language.current();
     recognition.interimResults = true;
-    recognition.continuous = false;
-    let finalText = '';
+    recognition.continuous = true;
+    const startedAt = performance.now();
+    let sessionText = '';
+    let failed = false;
     recognition.onresult = (event) => {
-      let interim = '';
-      for (let i = event.resultIndex; i < event.results.length; i++) {
-        const result = event.results[i];
-        if (result.isFinal) finalText += result[0].transcript;
-        else interim += result[0].transcript;
-      }
-      this.heardSpeech = true;
-      this.transcript.set((finalText + interim).trim());
+      // Rebuilt from all the results of the session, so nothing is lost or repeated.
+      sessionText = joinText(...Array.from(event.results, (result) => result[0].transcript));
+      this.transcript.set(joinText(this.heardText, sessionText));
+      if (!this.sendOnEnd && sessionText) this.onVoice();
     };
     recognition.onerror = (event) => {
-      if (event.error === 'not-allowed' || event.error === 'service-not-allowed') {
-        this.sendOnEnd = false;
+      if (event.error === 'not-allowed') {
+        this.cancelListening();
         this.fail(this.translate.instant('assistant.voicePermissionDenied'));
+      } else if (event.error !== 'no-speech') {
+        failed = true;
       }
     };
     recognition.onend = () => {
       this.recognition = undefined;
-      this.releaseMicrophone();
-      if (this.state() !== 'listening') return;
-      const text = this.transcript().trim();
-      if (this.sendOnEnd && text) this.ask(text);
-      else if (this.sendOnEnd) this.fail(this.translate.instant('assistant.voiceNotHeard'));
-      else this.state.set('idle');
+      this.heardText = joinText(this.heardText, sessionText);
+      if (this.sendOnEnd) {
+        this.finishTurn(this.heardText);
+      } else if (failed || (!sessionText && performance.now() - startedAt < FAILED_SESSION_MS)) {
+        // The browser's speech service doesn't work here: keep listening with the recorder.
+        this.listenWithRecorder(stream);
+      } else {
+        this.listenWithBrowser(Ctor, stream);
+      }
     };
-    recognition.start();
+    try {
+      recognition.start();
+    } catch {
+      this.detachRecognition();
+      this.listenWithRecorder(stream);
+    }
   }
 
-  /** Other browsers: record, stop after a pause, and transcribe with the backend (Gemini). */
+  /** Other browsers, or when the browser's speech service fails: record and transcribe with the backend (Gemini). */
   private listenWithRecorder(stream: MediaStream): void {
     if (typeof MediaRecorder === 'undefined') {
       this.fail(this.translate.instant('assistant.voiceUnavailable'));
       return;
     }
-    this.chunks = [];
-    const recorder = new MediaRecorder(stream);
+    const turn = this.turn;
+    const chunks: Blob[] = [];
+    const recorder = new MediaRecorder(stream, { audioBitsPerSecond: RECORDER_BITS_PER_SECOND });
     this.recorder = recorder;
-    recorder.ondataavailable = (event) => event.data.size > 0 && this.chunks.push(event.data);
+    this.recording.set(true);
+    recorder.ondataavailable = (event) => event.data.size > 0 && chunks.push(event.data);
     recorder.onstop = () => {
+      if (turn !== this.turn) return;
       this.recorder = undefined;
       this.releaseMicrophone();
-      if (!this.sendOnEnd || this.state() !== 'listening') return;
-      const audio = new Blob(this.chunks, { type: recorder.mimeType || 'audio/webm' });
+      const audio = new Blob(chunks, { type: recorder.mimeType || 'audio/webm' });
       this.state.set('thinking');
       this.api.transcribe(audio, audio.type.includes('mp4') ? 'voice.mp4' : 'voice.webm').subscribe({
         next: ({ transcript }) => {
-          const text = transcript.trim();
-          this.transcript.set(text);
-          if (text) this.ask(text);
-          else this.fail(this.translate.instant('assistant.voiceNotHeard'));
+          if (turn === this.turn) this.finishTurn(joinText(this.heardText, transcript));
         },
-        error: (error: HttpErrorResponse) => this.fail(apiErrorMessage(error) ?? this.translate.instant('errors.network')),
+        error: (error: HttpErrorResponse) => {
+          if (turn === this.turn) this.fail(apiErrorMessage(error) ?? this.translate.instant('errors.network'));
+        },
       });
     };
     recorder.start();
   }
 
-  private stopListening(send: boolean): void {
-    this.sendOnEnd = send;
-    if (this.recognition) this.recognition.stop();
-    else if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
-    else this.releaseMicrophone();
+  /** Ends the turn and sends what was said. */
+  private stopListening(): void {
+    this.clearTimers();
+    this.sendOnEnd = true;
+    this.state.set('thinking');
+    if (this.recognition) {
+      this.stopTimer = setTimeout(() => {
+        this.detachRecognition();
+        this.finishTurn(this.transcript());
+      }, STOP_TIMEOUT_MS);
+      this.recognition.stop();
+    } else if (this.recorder && this.recorder.state !== 'inactive') {
+      this.recorder.stop();
+    }
   }
 
-  /** Mic level for the animation; with the recorder fallback it also ends the turn after 1.4 s of silence. */
+  /** Nobody talked: the conversation pauses. In the recorder, silence is not sent to be transcribed. */
+  private onSilence(): void {
+    if (this.heardSound || this.transcript()) {
+      this.stopListening();
+      return;
+    }
+    this.cancelListening();
+    this.fail(this.translate.instant('assistant.voiceNotHeard'));
+  }
+
+  /** You are talking: wait for the next pause, up to the longest turn. */
+  private onVoice(): void {
+    if (!this.heardSound) {
+      this.heardSound = true;
+      this.maxTimer = setTimeout(() => this.stopListening(), MAX_TURN_MS);
+    }
+    this.waitForPause(PAUSE_MS);
+  }
+
+  /** Drops the current turn without sending anything; its pending callbacks no longer count. */
+  private cancelListening(): void {
+    this.turn++;
+    this.detachRecognition();
+    if (this.recorder && this.recorder.state !== 'inactive') this.recorder.stop();
+    this.recorder = undefined;
+    this.releaseMicrophone();
+  }
+
+  private detachRecognition(): void {
+    const recognition = this.recognition;
+    if (!recognition) return;
+    this.recognition = undefined;
+    recognition.onresult = recognition.onerror = recognition.onend = null;
+    recognition.abort();
+  }
+
+  private finishTurn(text: string): void {
+    this.releaseMicrophone();
+    const message = text.slice(0, MAX_MESSAGE_LENGTH).trim();
+    this.transcript.set(message);
+    if (message) {
+      this.noiseTurns = 0;
+      this.ask(message);
+    } else if (++this.noiseTurns < MAX_NOISE_TURNS) {
+      this.listen();
+    } else {
+      this.fail(this.translate.instant('assistant.voiceNotHeard'));
+    }
+  }
+
+  /** Ends the turn after this time, unless voice is heard before and the wait starts again. */
+  private waitForPause(ms: number): void {
+    clearTimeout(this.pauseTimer);
+    this.pauseTimer = setTimeout(() => this.onSilence(), ms);
+  }
+
+  private clearTimers(): void {
+    clearTimeout(this.pauseTimer);
+    clearTimeout(this.maxTimer);
+    clearTimeout(this.stopTimer);
+  }
+
+  /** Mic level for the animation; with the recorder fallback it also detects the voice. */
   private startMeter(stream: MediaStream): void {
     const Context = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!Context) return;
     this.audioContext = new Context();
+    if (this.audioContext.state === 'suspended') this.audioContext.resume().catch(() => undefined);
     const analyser = this.audioContext.createAnalyser();
     analyser.fftSize = 512;
     this.audioContext.createMediaStreamSource(stream).connect(analyser);
@@ -237,47 +376,44 @@ export class VoiceAssistant implements OnDestroy {
       for (const value of data) sum += ((value - 128) / 128) ** 2;
       const rms = Math.sqrt(sum / data.length);
       this.level.update((previous) => previous * 0.7 + Math.min(1, rms * 4) * 0.3);
-      if (this.recorder) this.detectSilence(rms);
+      if (this.recorder?.state === 'recording' && rms > VOICE_RMS) this.onVoice();
       this.frame = requestAnimationFrame(tick);
     };
     tick();
   }
 
-  private detectSilence(rms: number): void {
-    const now = performance.now();
-    if (rms > 0.04) {
-      this.heardSpeech = true;
-      this.silenceSince = 0;
-    } else if (this.heardSpeech) {
-      this.silenceSince ||= now;
-      if (now - this.silenceSince > 1400) this.stopListening(true);
-    }
-  }
-
   private releaseMicrophone(): void {
+    this.clearTimers();
     cancelAnimationFrame(this.frame);
     this.audioContext?.close().catch(() => undefined);
     this.audioContext = undefined;
     this.stream?.getTracks().forEach((track) => track.stop());
     this.stream = undefined;
     this.level.set(0);
+    this.recording.set(false);
   }
 
   // ---------- Agent ----------
 
   private ask(text: string): void {
+    const turn = this.turn;
     this.state.set('thinking');
+    this.reply.set('');
     this.choices.set([]);
     const conversationId = Number(sessionStorage.getItem(CONVERSATION_KEY)) || null;
     this.api.send(text, conversationId, { screen: this.router.url.slice(0, 200), voice: true }).subscribe({
       next: (answer) => {
+        // Closed or talking again: an old answer must not interrupt.
+        if (turn !== this.turn) return;
         sessionStorage.setItem(CONVERSATION_KEY, String(answer.conversationId));
         this.reply.set(answer.reply);
         this.choices.set(answer.choices ?? []);
         this.navigate(answer.action ?? null, answer.conversationId);
         this.speak(answer.reply);
       },
-      error: (error: HttpErrorResponse) => this.fail(apiErrorMessage(error) ?? this.translate.instant('errors.network')),
+      error: (error: HttpErrorResponse) => {
+        if (turn === this.turn) this.fail(apiErrorMessage(error) ?? this.translate.instant('errors.network'));
+      },
     });
   }
 
@@ -287,25 +423,85 @@ export class VoiceAssistant implements OnDestroy {
     if (url) this.router.navigateByUrl(url);
   }
 
+  // ---------- Answering ----------
+
+  /** Same voice as the chat's "Listen" button; without Gemini (quota, network, too slow), the browser's voice. */
   private speak(text: string): void {
-    if (typeof speechSynthesis === 'undefined' || !text) {
-      this.state.set('done');
+    const turn = this.turn;
+    this.cancelSpeech();
+    this.state.set('speaking');
+    if (!text || typeof Audio === 'undefined') {
+      this.speakWithBrowser(text, turn);
       return;
     }
-    speechSynthesis.cancel();
+    this.speechRequest = this.api
+      .speech(text)
+      .pipe(timeout(SPEECH_TIMEOUT_MS))
+      .subscribe({
+        next: (audio) => this.play(audio, text, turn),
+        error: () => this.speakWithBrowser(text, turn),
+      });
+  }
+
+  private play(audio: Blob, text: string, turn: number): void {
+    const player = (this.player ??= new Audio());
+    const url = URL.createObjectURL(audio);
+    this.audioUrl = url;
+    // onerror and play() may both report the same failure, and a cancelled audio is not a failure.
+    const onFailure = () => {
+      if (this.audioUrl !== url) return;
+      this.cancelSpeech();
+      this.speakWithBrowser(text, turn);
+    };
+    player.onended = () => this.keepTalking(turn);
+    player.onerror = onFailure;
+    player.src = url;
+    player.play()?.catch(onFailure);
+  }
+
+  private speakWithBrowser(text: string, turn: number): void {
+    if (typeof speechSynthesis === 'undefined' || !text) {
+      this.keepTalking(turn);
+      return;
+    }
     const utterance = new SpeechSynthesisUtterance(text);
     const lang = this.language.current();
     utterance.lang = lang;
-    const voices = speechSynthesis.getVoices();
-    utterance.voice = voices.find((v) => v.lang === lang) ?? voices.find((v) => v.lang.startsWith(lang.slice(0, 2))) ?? null;
-    utterance.onend = () => this.state() === 'speaking' && this.state.set('done');
-    utterance.onerror = () => this.state() === 'speaking' && this.state.set('done');
-    this.state.set('speaking');
+    utterance.voice = browserVoice(speechSynthesis.getVoices(), lang);
+    utterance.onend = utterance.onerror = () => {
+      if (this.utterance === utterance) this.keepTalking(turn);
+    };
+    this.utterance = utterance;
     speechSynthesis.speak(utterance);
   }
 
+  /** The answer ended: it's your turn again. The chat page has its own microphone, so the conversation ends there. */
+  private keepTalking(turn: number): void {
+    if (turn !== this.turn || this.state() !== 'speaking') return;
+    if (this.hidden()) this.close();
+    else this.listen();
+  }
+
   private cancelSpeech(): void {
+    this.speechRequest?.unsubscribe();
+    this.speechRequest = undefined;
+    this.utterance = undefined;
+    if (this.player) {
+      this.player.onended = this.player.onerror = null;
+      this.player.pause();
+    }
+    if (this.audioUrl) URL.revokeObjectURL(this.audioUrl);
+    this.audioUrl = undefined;
     if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
+  }
+
+  /** Called inside a click: the same player can speak later, and the browser starts loading its voices. */
+  private unlockAudio(): void {
+    if (typeof speechSynthesis !== 'undefined') speechSynthesis.getVoices();
+    if (typeof Audio === 'undefined') return;
+    this.player ??= new Audio();
+    this.player.src = SILENT_WAV;
+    this.player.play()?.catch(() => undefined);
   }
 
   private fail(message: string): void {
@@ -313,6 +509,17 @@ export class VoiceAssistant implements OnDestroy {
     this.error.set(message);
     this.state.set('done');
   }
+}
+
+function joinText(...parts: string[]): string {
+  return parts.map((part) => part.trim()).filter(Boolean).join(' ');
+}
+
+/** Voice for the language: a male one if the device has it, like the one of Gemini. */
+export function browserVoice(voices: SpeechSynthesisVoice[], lang: string): SpeechSynthesisVoice | null {
+  const sameLanguage = voices.filter((voice) => voice.lang.slice(0, 2) === lang.slice(0, 2));
+  const exactFirst = [...sameLanguage.filter((voice) => voice.lang === lang), ...sameLanguage];
+  return exactFirst.find((voice) => MALE_VOICE.test(voice.name)) ?? exactFirst[0] ?? null;
 }
 
 /** Route of a page for the user's group (/patient or /physiotherapist); null for pages that group doesn't have. */
@@ -339,11 +546,13 @@ export function routeFor(action: AgentAction | null, base: string, conversationI
     case 'TREATMENT_PLANS':
       return patient ? `${base}/treatment-plans` : null;
     case 'AGENDA':
-      return patient ? null : `${base}/agenda`;
+      return patient ? null : `${base}/agenda${action.date ? `?date=${encodeURIComponent(action.date)}` : ''}`;
     case 'AVAILABILITY':
       return patient ? null : `${base}/availability`;
     case 'PATIENTS':
-      return patient ? null : `${base}/patients`;
+      return patient
+        ? null
+        : `${base}/patients${action.patientName ? `?patient=${encodeURIComponent(action.patientName)}` : ''}`;
     default:
       return null;
   }
