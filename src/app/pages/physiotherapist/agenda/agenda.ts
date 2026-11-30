@@ -44,7 +44,7 @@ export class AgendaPage {
   protected readonly language = inject(LanguageService);
 
   protected readonly today = toIsoDate(startOfToday());
-  protected readonly selected = signal(this.initialSelectedDay());
+  protected readonly selected = signal(startOfToday());
   protected readonly showFree = signal(true);
   protected readonly loading = signal(true);
   protected readonly loadFailed = signal(false);
@@ -66,11 +66,14 @@ export class AgendaPage {
   protected readonly freeCount = computed(() => this.allItems().length - this.booked().length);
 
   constructor() {
-    this.load();
+    // Also when ?date= changes with the agenda already open (voice assistant).
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      this.selected.set(this.requestedDay(params.get('date')));
+      this.load();
+    });
   }
 
-  private initialSelectedDay(): Date {
-    const requestedDate = this.route.snapshot.queryParamMap.get('date');
+  private requestedDay(requestedDate: string | null): Date {
     if (requestedDate && toIsoDate(fromIsoDate(requestedDate)) === requestedDate) return fromIsoDate(requestedDate);
     return startOfToday();
   }

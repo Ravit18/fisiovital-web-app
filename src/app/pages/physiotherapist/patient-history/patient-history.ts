@@ -1,6 +1,7 @@
 import { DatePipe } from '@angular/common';
 import { HttpErrorResponse } from '@angular/common/http';
 import { Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatIconModule } from '@angular/material/icon';
@@ -475,10 +476,14 @@ export class PatientHistory {
   });
 
   constructor() {
-    // The Panel and the Agenda link here with ?patient=<full name> to open that patient's record.
-    const patient = inject(ActivatedRoute).snapshot.queryParamMap.get('patient')?.trim() ?? '';
-    this.patientName = patient;
-    this.load(patient);
+    // The Panel, the Agenda and the voice assistant link here with ?patient=<full name> to open that patient's
+    // record, also when this page is already open.
+    inject(ActivatedRoute)
+      .queryParamMap.pipe(takeUntilDestroyed())
+      .subscribe((params) => {
+        this.patientName = params.get('patient')?.trim() ?? '';
+        this.load(this.patientName);
+      });
   }
 
   /** Clinical history of the patient whose record is open. */
