@@ -82,6 +82,13 @@ describe('VoiceAssistant', () => {
     );
     expect(routeFor({ page: 'APPOINTMENT_HISTORY' }, '/patient')).toBe('/patient/appointments?view=history');
     expect(routeFor({ page: 'AGENDA' }, '/physiotherapist')).toBe('/physiotherapist/agenda');
+    expect(routeFor({ page: 'AGENDA', date: '2026-12-03' }, '/physiotherapist')).toBe(
+      '/physiotherapist/agenda?date=2026-12-03',
+    );
+    expect(routeFor({ page: 'PATIENTS' }, '/physiotherapist')).toBe('/physiotherapist/patients');
+    expect(routeFor({ page: 'PATIENTS', patientName: 'Sofía Huamán' }, '/physiotherapist')).toBe(
+      '/physiotherapist/patients?patient=Sof%C3%ADa%20Huam%C3%A1n',
+    );
     expect(routeFor({ page: 'AGENDA' }, '/patient')).toBeNull();
     expect(routeFor({ page: 'PHYSIOTHERAPIST_PROFILE' }, '/patient')).toBeNull();
     expect(routeFor(null, '/patient')).toBeNull();
