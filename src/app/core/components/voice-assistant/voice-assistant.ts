@@ -546,11 +546,13 @@ export function routeFor(action: AgentAction | null, base: string, conversationI
     case 'TREATMENT_PLANS':
       return patient ? `${base}/treatment-plans` : null;
     case 'AGENDA':
-      return patient ? null : `${base}/agenda`;
+      return patient ? null : `${base}/agenda${action.date ? `?date=${encodeURIComponent(action.date)}` : ''}`;
     case 'AVAILABILITY':
       return patient ? null : `${base}/availability`;
     case 'PATIENTS':
-      return patient ? null : `${base}/patients`;
+      return patient
+        ? null
+        : `${base}/patients${action.patientName ? `?patient=${encodeURIComponent(action.patientName)}` : ''}`;
     default:
       return null;
   }

@@ -18,6 +18,7 @@ export interface AgentAction {
   physiotherapistId?: number | null;
   date?: string | null;
   specialty?: string | null;
+  patientName?: string | null;
 }
 
 /** AssistantTranscriptionResponseDTO in the backend. */
