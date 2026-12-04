@@ -8,6 +8,7 @@
       <nav class="dashboard-nav" [attr.aria-label]="'home.navigation' | translate">
         <a class="dashboard-nav__link" routerLink="/patient/home">{{ 'home.navPanel' | translate }}</a>
         <a class="dashboard-nav__link" routerLink="/patient/physiotherapists">{{ 'home.navSpecialists' | translate }}</a>
+        <a class="dashboard-nav__link" routerLink="/patient/treatment-plans">{{ 'home.navPlans' | translate }}</a>
         <a
           class="dashboard-nav__link"
           [class.dashboard-nav__link--active]="!historyView()"

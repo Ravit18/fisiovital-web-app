@@ -167,6 +167,7 @@ type HourState = 'available' | 'taken' | 'past';
                         (click)="toggleHour(option.hour)"
                       >
                         <span class="hour-chip__time">{{ option.label }}</span>
+                        <span class="hour-chip__end">{{ 'scheduling.publish.hourUntil' | translate: { time: option.end } }}</span>
                         @if (option.state === 'taken') {
                           <span class="hour-chip__state">{{ 'scheduling.publish.alreadyPublished' | translate }}</span>
                         }
@@ -364,6 +365,7 @@ export class PublishSlots {
       return {
         hour,
         label: this.formatTime(start),
+        end: this.formatTime(start + SESSION_MINUTES),
         state,
         selected: state === 'available' && selected.has(hour),
         ariaKey: `scheduling.publish.hour${state[0].toUpperCase()}${state.slice(1)}`,

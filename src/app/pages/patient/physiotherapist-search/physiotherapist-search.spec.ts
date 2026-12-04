@@ -83,4 +83,21 @@ describe('PhysiotherapistSearch', () => {
     expect(cards[0].textContent).toContain('Eva Ruiz');
     expect(cards[1].textContent).toContain('Ana Lima');
   });
+  it('hides specialists below the minimum experience the patient picks', async () => {
+    const fixture = open();
+    http.expectOne(`${environment.apiBaseUrl}/physiotherapists`).flush({
+      items: [
+        { ...basePhysiotherapist, id: 1, fullName: 'Ana Lima', yearsOfExperience: 3, hasAvailability: true },
+        { ...basePhysiotherapist, id: 2, fullName: 'Eva Ruiz', yearsOfExperience: 12, hasAvailability: true },
+      ],
+      message: null,
+    });
+    await fixture.whenStable();
+    fixture.componentInstance['minExperience'].set(10);
+    fixture.detectChanges();
+
+    const cards = (fixture.nativeElement as HTMLElement).querySelectorAll('.specialist-card');
+    expect(cards).toHaveLength(1);
+    expect(cards[0].textContent).toContain('Eva Ruiz');
+  });
 });

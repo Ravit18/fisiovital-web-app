@@ -9,21 +9,9 @@
   "layout": {
     "skipToContent": "Saltar al contenido",
     "goHome": "Ir al inicio",
-    "mainNavigation": "Navegación principal",
-    "notifications": "Notificaciones ({{count}} sin leer)",
     "language": "Idioma",
     "signOut": "Cerrar sesión",
-    "legal": "Información legal",
     "terms": "Términos de Servicio"
-  },
-  "nav": {
-    "search": "Buscar fisioterapeuta",
-    "plans": "Mis planes",
-    "appointments": "Mis citas",
-    "panel": "Panel",
-    "agenda": "Mi agenda",
-    "availability": "Publicar horarios",
-    "patients": "Historial de pacientes"
   },
   "specialties": {
     "DEPORTIVA": "Fisioterapia deportiva",
@@ -168,6 +156,7 @@
     "navigation": "Navegación del panel",
     "navPanel": "Panel",
     "navSpecialists": "Especialistas",
+    "navPlans": "Mis planes",
     "navSessions": "Mis sesiones",
     "navHistory": "Historial",
     "notificationsCount": "Notificaciones sin leer: {{count}}",
@@ -228,6 +217,9 @@
       "filters": "Filtros de búsqueda",
       "sort": "Ordenar por",
       "experienceHighToLow": "Más años de experiencia",
+      "minExperience": "Experiencia mínima",
+      "anyExperience": "Cualquier experiencia",
+      "experienceAtLeast": "{{years}} años o más",
       "experienceLowToHigh": "Menos años de experiencia",
       "emptyTitle": "Aún no hay especialistas disponibles",
       "emptyMessage": "Cuando un fisioterapeuta publique sus horarios, aparecerá aquí para que puedas revisar su perfil y reservar una sesión.",
@@ -262,6 +254,7 @@
   },
   "treatment": {
     "plans": {
+      "eyebrow": "TU TRATAMIENTO",
       "title": "Mis planes de tratamiento",
       "subtitle": "Tu avance en cada plan y las sesiones que te faltan reservar.",
       "empty": "Aún no tienes planes de tratamiento.",
@@ -349,6 +342,7 @@
       "hoursHint": "Toca cada hora que quieras publicar. Deja sin marcar tus descansos, como la hora de almuerzo.",
       "clearSelection": "Limpiar selección",
       "alreadyPublished": "Publicada",
+      "hourUntil": "hasta {{time}}",
       "hourAvailable": "Publicar de {{time}} por 1 hora",
       "hourTaken": "{{time}}: ya publicaste esta hora",
       "hourPast": "{{time}}: esta hora ya pasó"

@@ -55,6 +55,7 @@ describe('PublishSlots', () => {
       selectedDate: () => string;
       selectedRanges: () => { start: string; end: string }[];
       canPublish: () => boolean;
+      hourOptions: () => { label: string; end: string }[];
     };
     const selectedDate = component.selectedDate();
     const weekRequests = http.match((request) => request.url === agendaUrl);
@@ -90,6 +91,9 @@ describe('PublishSlots', () => {
     const element = fixture.nativeElement as HTMLElement;
     // 07:00 to 20:00: fourteen one-hour sessions; nothing is selected at first.
     expect(element.querySelectorAll('.hour-chip')).toHaveLength(14);
+    // UAT: each button also says when the one-hour block ends (09:00 until 10:00).
+    expect(element.querySelectorAll('.hour-chip__end')).toHaveLength(14);
+    expect(component.hourOptions()[2]).toEqual(expect.objectContaining({ label: '09:00', end: '10:00' }));
     expect(component.canPublish()).toBe(false);
 
     const taken = clickHour(element, '10:00');

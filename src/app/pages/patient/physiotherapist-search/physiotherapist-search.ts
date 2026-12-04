@@ -43,6 +43,7 @@ import { PhysiotherapistsService } from '../../../core/services/physiotherapists
             >
               {{ 'home.navSpecialists' | translate }}
             </a>
+            <a class="dashboard-nav__link" routerLink="/patient/treatment-plans">{{ 'home.navPlans' | translate }}</a>
             <a class="dashboard-nav__link" routerLink="/patient/appointments">{{ 'home.navSessions' | translate }}</a>
             <a class="dashboard-nav__link" routerLink="/patient/appointments" [queryParams]="{ view: 'history' }">
               {{ 'home.navHistory' | translate }}
@@ -95,6 +96,15 @@ import { PhysiotherapistsService } from '../../../core/services/physiotherapists
                 <mat-option [value]="null">{{ 'profiles.search.all' | translate }}</mat-option>
                 @for (option of specialties; track option) {
                   <mat-option [value]="option">{{ 'specialties.' + option | translate }}</mat-option>
+                }
+              </mat-select>
+            </mat-form-field>
+            <mat-form-field appearance="outline">
+              <mat-label>{{ 'profiles.search.minExperience' | translate }}</mat-label>
+              <mat-select [value]="minExperience()" (selectionChange)="minExperience.set($event.value)">
+                <mat-option [value]="0">{{ 'profiles.search.anyExperience' | translate }}</mat-option>
+                @for (years of experienceOptions; track years) {
+                  <mat-option [value]="years">{{ 'profiles.search.experienceAtLeast' | translate: { years: years } }}</mat-option>
                 }
               </mat-select>
             </mat-form-field>
@@ -172,6 +182,9 @@ export class PhysiotherapistSearch {
   protected readonly specialties = SPECIALTIES;
   protected readonly specialty = signal<Specialty | null>(null);
   protected readonly sortOrder = signal<'asc' | 'desc'>('desc');
+  /** UAT: "years of experience" alone was not precise enough, so patients can set a minimum. */
+  protected readonly experienceOptions = [3, 5, 10, 15];
+  protected readonly minExperience = signal(0);
   protected readonly profileMenuOpen = signal(false);
   protected readonly loading = signal(true);
   protected readonly results = signal<Physiotherapist[]>([]);
@@ -179,6 +192,7 @@ export class PhysiotherapistSearch {
   protected readonly visibleResults = computed(() =>
     this.results()
       .filter((physiotherapist) => physiotherapist.hasAvailability)
+      .filter((physiotherapist) => physiotherapist.yearsOfExperience >= this.minExperience())
       .sort((first, second) =>
         this.sortOrder() === 'desc'
           ? second.yearsOfExperience - first.yearsOfExperience
