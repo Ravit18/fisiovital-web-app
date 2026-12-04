@@ -5,7 +5,7 @@ import { MatButtonModule } from '@angular/material/button';
 import { MatDialog } from '@angular/material/dialog';
 import { MatIconModule } from '@angular/material/icon';
 import { MatProgressBarModule } from '@angular/material/progress-bar';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import { TranslatePipe, TranslateService } from '@ngx-translate/core';
 import { filter, switchMap } from 'rxjs';
 import {
@@ -13,6 +13,8 @@ import {
   ConfirmDialogData,
 } from '../../../core/components/confirm-dialog/confirm-dialog';
 import { apiErrorMessage } from '../../../core/models/api-error.model';
+import { AuthService } from '../../../core/services/auth.service';
+import { NotificationsStore } from '../../../core/services/notifications.store';
 import { FeedbackService } from '../../../core/services/feedback.service';
 import { LanguageService } from '../../../core/services/language.service';
 import { EditPlanDialog } from './edit-plan-dialog/edit-plan-dialog';
@@ -31,10 +33,60 @@ import { TreatmentPlansService } from '../../../core/services/treatment-plans.se
     TranslatePipe,
   ],
   template: `
-    <section class="page" aria-labelledby="plans-title">
-      <header class="page__header">
+    @if (auth.currentUser(); as user) {
+    <section class="plans-page" aria-labelledby="plans-title">
+      <header class="dashboard-header">
+        <a class="dashboard-brand" routerLink="/patient/home" [attr.aria-label]="'layout.goHome' | translate">
+          <img src="/images/fisiovital-logo.png" alt="" />
+          <span>FisioVital</span>
+        </a>
+        <nav class="dashboard-nav" [attr.aria-label]="'home.navigation' | translate">
+          <a class="dashboard-nav__link" routerLink="/patient/home">{{ 'home.navPanel' | translate }}</a>
+          <a class="dashboard-nav__link" routerLink="/patient/physiotherapists">{{ 'home.navSpecialists' | translate }}</a>
+          <a class="dashboard-nav__link dashboard-nav__link--active" routerLink="/patient/treatment-plans" aria-current="page">
+            {{ 'home.navPlans' | translate }}
+          </a>
+          <a class="dashboard-nav__link" routerLink="/patient/appointments">{{ 'home.navSessions' | translate }}</a>
+          <a class="dashboard-nav__link" routerLink="/patient/appointments" [queryParams]="{ view: 'history' }">
+            {{ 'home.navHistory' | translate }}
+          </a>
+          <a class="dashboard-nav__link" [routerLink]="auth.basePath() + '/assistant'">{{ 'home.navAssistant' | translate }}</a>
+        </nav>
+        <div class="dashboard-actions">
+          <a
+            class="notification-indicator"
+            routerLink="/patient/notifications"
+            [attr.aria-label]="'home.notificationsCount' | translate: { count: notifications.unreadCount() }"
+          >
+            <mat-icon aria-hidden="true">notifications</mat-icon>
+            @if (notifications.unreadCount() > 0) {
+              <span class="notification-indicator__count" aria-hidden="true">{{ notifications.unreadCount() }}</span>
+            }
+          </a>
+          <div class="profile">
+            <button
+              class="profile__avatar"
+              type="button"
+              (click)="profileMenuOpen.update((open) => !open)"
+              [attr.aria-label]="'home.profileMenu' | translate: { name: user.fullName }"
+              [attr.aria-expanded]="profileMenuOpen()"
+            >
+              {{ initials(user.fullName) }}
+            </button>
+            @if (profileMenuOpen()) {
+              <button class="profile__sign-out" type="button" (click)="signOut()">
+                {{ 'layout.signOut' | translate }}
+              </button>
+            }
+          </div>
+        </div>
+      </header>
+
+      <div class="plans-content">
+      <header class="page-heading">
+        <p class="eyebrow"><span aria-hidden="true"></span>{{ 'treatment.plans.eyebrow' | translate }}</p>
         <h1 id="plans-title">{{ 'treatment.plans.title' | translate }}</h1>
-        <p>{{ 'treatment.plans.subtitle' | translate }}</p>
+        <p class="page-heading__subtitle">{{ 'treatment.plans.subtitle' | translate }}</p>
       </header>
 
       @if (loading()) {
@@ -106,9 +158,11 @@ import { TreatmentPlansService } from '../../../core/services/treatment-plans.se
           }
         </ul>
       }
+      </div>
     </section>
+    }
   `,
-  styleUrl: '../../../styles/page-host.scss',
+  styleUrl: './treatment-plans.scss',
 })
 export class TreatmentPlans {
   private readonly api = inject(TreatmentPlansService);
@@ -116,6 +170,10 @@ export class TreatmentPlans {
   private readonly dialog = inject(MatDialog);
   private readonly feedback = inject(FeedbackService);
   protected readonly language = inject(LanguageService);
+  protected readonly auth = inject(AuthService);
+  protected readonly notifications = inject(NotificationsStore);
+  private readonly router = inject(Router);
+  protected readonly profileMenuOpen = signal(false);
 
   protected readonly loading = signal(true);
   protected readonly errorMessage = signal<string | null>(null);
@@ -157,6 +215,21 @@ export class TreatmentPlans {
         },
         error: (error: HttpErrorResponse) => this.feedback.error(error),
       });
+  }
+
+  protected initials(name: string): string {
+    return name
+      .split(' ')
+      .filter(Boolean)
+      .slice(0, 2)
+      .map((part) => part[0].toUpperCase())
+      .join('');
+  }
+
+  protected signOut(): void {
+    this.auth.signOut();
+    this.notifications.clear();
+    this.router.navigate(['/sign-in']);
   }
 
   private load(): void {

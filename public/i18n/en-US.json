@@ -9,21 +9,9 @@
   "layout": {
     "skipToContent": "Skip to content",
     "goHome": "Go to home",
-    "mainNavigation": "Main navigation",
-    "notifications": "Notifications ({{count}} unread)",
     "language": "Language",
     "signOut": "Sign out",
-    "legal": "Legal information",
     "terms": "Terms of Service"
-  },
-  "nav": {
-    "search": "Find a physiotherapist",
-    "plans": "My plans",
-    "appointments": "My appointments",
-    "panel": "Dashboard",
-    "agenda": "My schedule",
-    "availability": "Publish slots",
-    "patients": "Patient history"
   },
   "specialties": {
     "DEPORTIVA": "Sports physiotherapy",
@@ -168,6 +156,7 @@
     "navigation": "Dashboard navigation",
     "navPanel": "Dashboard",
     "navSpecialists": "Specialists",
+    "navPlans": "My plans",
     "navSessions": "My sessions",
     "navHistory": "History",
     "notificationsCount": "Unread notifications: {{count}}",
@@ -228,6 +217,9 @@
       "filters": "Search filters",
       "sort": "Sort by",
       "experienceHighToLow": "Most years of experience",
+      "minExperience": "Minimum experience",
+      "anyExperience": "Any experience",
+      "experienceAtLeast": "{{years}}+ years",
       "experienceLowToHigh": "Fewest years of experience",
       "emptyTitle": "No specialists are available yet",
       "emptyMessage": "When a physiotherapist publishes their availability, they will appear here so you can view their profile and book a session.",
@@ -262,6 +254,7 @@
   },
   "treatment": {
     "plans": {
+      "eyebrow": "YOUR TREATMENT",
       "title": "My treatment plans",
       "subtitle": "Your progress in each plan and the sessions you still have to book.",
       "empty": "You have no treatment plans yet.",
@@ -349,6 +342,7 @@
       "hoursHint": "Tap each hour you want to publish. Leave your breaks, such as lunch, unmarked.",
       "clearSelection": "Clear selection",
       "alreadyPublished": "Published",
+      "hourUntil": "until {{time}}",
       "hourAvailable": "Publish {{time}} for 1 hour",
       "hourTaken": "{{time}}: you already published this hour",
       "hourPast": "{{time}}: this hour has already passed"

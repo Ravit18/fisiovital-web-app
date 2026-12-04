@@ -40,6 +40,7 @@ const ICONS = { SESSION_REMINDER: 'alarm', SESSION_RESCHEDULED: 'event_repeat', 
               <a class="dashboard-nav__link" routerLink="/patient/physiotherapists">
                 {{ 'home.navSpecialists' | translate }}
               </a>
+              <a class="dashboard-nav__link" routerLink="/patient/treatment-plans">{{ 'home.navPlans' | translate }}</a>
               <a class="dashboard-nav__link" routerLink="/patient/appointments">{{ 'home.navSessions' | translate }}</a>
               <a
                 class="dashboard-nav__link"
