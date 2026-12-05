@@ -66,7 +66,16 @@ export class AgendaPage {
   protected readonly freeCount = computed(() => this.allItems().length - this.booked().length);
 
   constructor() {
-    this.load();
+    // Also when ?date= changes with the agenda already open (voice assistant).
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((params) => {
+      this.selected.set(this.requestedDay(params.get('date')));
+      this.load();
+    });
+  }
+
+  private requestedDay(requestedDate: string | null): Date {
+    if (requestedDate && toIsoDate(fromIsoDate(requestedDate)) === requestedDate) return fromIsoDate(requestedDate);
+    return startOfToday();
   }
 
   private initialSelectedDay(): Date {
